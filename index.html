@@ -61,10 +61,9 @@
 <body>
   <canvas id="c"></canvas>
   <div class="controls">
-    <button id="nextBtn" class="btn" type="button">След. сид</button>
     <button id="cycleBtn" class="btn" type="button">Цикл: АВТО</button>
     <button id="filterBtn" class="btn" type="button">Фильтр: ЦВЕТ</button>
-    <button id="gyroBtn" class="btn" type="button">Гироскоп: ВКЛ</button>
+    <button id="gyroBtn" class="btn" type="button">Гироскоп: ВЫКЛ</button>
   </div>
   <div class="hint">Кликни по холсту — сменить сид</div>
 
@@ -72,7 +71,6 @@
     const canvas = document.getElementById('c');
     const ctx = canvas.getContext('2d');
 
-    const nextBtn = document.getElementById('nextBtn');
     const cycleBtn = document.getElementById('cycleBtn');
     const filterBtn = document.getElementById('filterBtn');
     const gyroBtn = document.getElementById('gyroBtn');
@@ -93,8 +91,8 @@
     const FILTER_MODES = ['color', 'manga', 'negative'];
     let filterIdx = 0;
 
-    // Гироскоп / параллакс
-    let gyroEnabled = true;
+    // Гироскоп / параллакс (по умолчанию выключен)
+    let gyroEnabled = false;
     let targetTiltX = 0;
     let targetTiltY = 0;
     let tiltX = 0;
@@ -617,8 +615,8 @@
       const scene = sceneData;
       const wiltFactor = getWiltFactor(t);
 
-      tiltX = lerp(tiltX, targetTiltX, 0.08);
-      tiltY = lerp(tiltY, targetTiltY, 0.08);
+      tiltX = lerp(tiltX, targetTiltX, gyroEnabled ? 0.08 : 0.2);
+      tiltY = lerp(tiltY, targetTiltY, gyroEnabled ? 0.08 : 0.2);
 
       ctx.globalCompositeOperation = 'source-over';
       ctx.fillStyle = '#020204';
@@ -691,7 +689,32 @@
       targetTiltY = Math.max(-1, Math.min(1, (beta - 45) / 35));
     }
 
-    async function enableGyro() {
+    function handleMouseMove(e) {
+      if (!gyroEnabled) return;
+      targetTiltX = (e.clientX / window.innerWidth - 0.5) * 1.4;
+      targetTiltY = (e.clientY / window.innerHeight - 0.5) * 1.4;
+    }
+
+    function attachGyroListeners() {
+      window.addEventListener('deviceorientation', handleOrientation, { passive: true });
+      window.addEventListener('mousemove', handleMouseMove, { passive: true });
+    }
+
+    function detachGyroListeners() {
+      window.removeEventListener('deviceorientation', handleOrientation);
+      window.removeEventListener('mousemove', handleMouseMove);
+      targetTiltX = 0;
+      targetTiltY = 0;
+    }
+
+    async function toggleGyro() {
+      if (gyroEnabled) {
+        gyroEnabled = false;
+        detachGyroListeners();
+        updateLabels();
+        return;
+      }
+
       if (
         typeof DeviceOrientationEvent !== 'undefined' &&
         typeof DeviceOrientationEvent.requestPermission === 'function'
@@ -703,28 +726,15 @@
           gyroEnabled = false;
         }
       } else {
-        gyroEnabled = !gyroEnabled;
+        gyroEnabled = true;
       }
+
       if (gyroEnabled) {
-        window.addEventListener('deviceorientation', handleOrientation, { passive: true });
+        attachGyroListeners();
       } else {
-        targetTiltX = 0;
-        targetTiltY = 0;
+        detachGyroListeners();
       }
       updateLabels();
-    }
-
-    window.addEventListener('mousemove', (e) => {
-      if (!gyroEnabled) return;
-      targetTiltX = (e.clientX / window.innerWidth - 0.5) * 1.4;
-      targetTiltY = (e.clientY / window.innerHeight - 0.5) * 1.4;
-    });
-
-    if (
-      typeof DeviceOrientationEvent !== 'undefined' &&
-      typeof DeviceOrientationEvent.requestPermission !== 'function'
-    ) {
-      window.addEventListener('deviceorientation', handleOrientation, { passive: true });
     }
 
     sceneData = generateScene(seed);
@@ -732,10 +742,6 @@
     requestAnimationFrame(renderFrame);
 
     canvas.addEventListener('click', nextSeed);
-    nextBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      nextSeed();
-    });
     cycleBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       cycleModeIdx = (cycleModeIdx + 1) % CYCLE_MODES.length;
@@ -748,7 +754,7 @@
     });
     gyroBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      enableGyro();
+      toggleGyro();
     });
   </script>
 </body>
