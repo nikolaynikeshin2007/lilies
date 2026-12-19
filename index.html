@@ -22,6 +22,27 @@
       object-fit: contain;
       cursor: pointer;
     }
+    .controls {
+      position: fixed;
+      top: 14px;
+      right: 16px;
+      display: flex;
+      gap: 8px;
+      z-index: 10;
+    }
+    .btn {
+      background: rgba(15, 16, 24, 0.78);
+      color: rgba(255, 255, 255, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-size: 12px;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+    }
+    .btn:active {
+      transform: scale(0.97);
+    }
     .hint {
       position: fixed;
       bottom: 14px;
@@ -35,20 +56,28 @@
 </head>
 <body>
   <canvas id="c"></canvas>
-  <div class="hint">Кликни, чтобы сменить сид</div>
+  <div class="controls">
+    <button id="toggleAuto" class="btn" type="button">Авто: ВКЛ (350мс)</button>
+    <button id="nextBtn" class="btn" type="button">След. сид</button>
+  </div>
+  <div class="hint">Кликни по холсту — сменить сид сразу</div>
 
   <script>
     const canvas = document.getElementById('c');
     const ctx = canvas.getContext('2d');
+    const toggleAutoBtn = document.getElementById('toggleAuto');
+    const nextBtn = document.getElementById('nextBtn');
 
     const W = 900;
     const H = 1200;
     canvas.width = W;
     canvas.height = H;
 
+    const AUTO_INTERVAL_MS = 350;
     let seed = Date.now() >>> 0;
-    let rngState = seed;
     let sceneData = null;
+    let autoEnabled = true;
+    let autoSeedTimer = null;
 
     function createRng(initialSeed) {
       let s = initialSeed >>> 0;
@@ -205,7 +234,6 @@
         { x: rootX - 45, y: H * 0.68, angle: -2.4, length: 150, width: 18, phase: 2.8 }
       ];
 
-      // Собираем опорные точки для нитей-шлейфов
       const anchorPoints = [];
       for (const f of [...flowers, wilt]) {
         for (const p of f.petals) {
@@ -344,7 +372,6 @@
       ctx.stroke();
       ctx.restore();
 
-      // Анимированные ворсинки по краю
       ctx.save();
       ctx.lineCap = 'round';
       for (const h of hairs) {
@@ -482,7 +509,6 @@
       const fOffsets = scene.flowers.map((f) => getFlowerOffset(f, t));
       const wOffset = getFlowerOffset(scene.wilt, t);
 
-      // Стебли тянутся за покачивающимися цветами
       for (let i = 0; i < scene.flowers.length; i++) {
         const pos = fOffsets[i];
         drawStem(
@@ -520,12 +546,43 @@
       requestAnimationFrame(renderFrame);
     }
 
-    sceneData = generateScene(seed);
-    requestAnimationFrame(renderFrame);
-
-    canvas.addEventListener('click', () => {
+    function nextSeed() {
       seed = (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0;
       sceneData = generateScene(seed);
+    }
+
+    function startAutoSeed() {
+      stopAutoSeed();
+      autoSeedTimer = setInterval(nextSeed, AUTO_INTERVAL_MS);
+      autoEnabled = true;
+      toggleAutoBtn.textContent = `Авто: ВКЛ (${AUTO_INTERVAL_MS}мс)`;
+    }
+
+    function stopAutoSeed() {
+      if (autoSeedTimer !== null) {
+        clearInterval(autoSeedTimer);
+        autoSeedTimer = null;
+      }
+      autoEnabled = false;
+      toggleAutoBtn.textContent = 'Авто: ВЫКЛ';
+    }
+
+    sceneData = generateScene(seed);
+    requestAnimationFrame(renderFrame);
+    startAutoSeed();
+
+    canvas.addEventListener('click', nextSeed);
+    nextBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      nextSeed();
+    });
+    toggleAutoBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (autoEnabled) {
+        stopAutoSeed();
+      } else {
+        startAutoSeed();
+      }
     });
   </script>
 </body>
