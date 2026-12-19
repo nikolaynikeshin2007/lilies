@@ -1,0 +1,532 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Procedural Lilies Animated</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #020204;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      overflow: hidden;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      object-fit: contain;
+      cursor: pointer;
+    }
+    .hint {
+      position: fixed;
+      bottom: 14px;
+      right: 18px;
+      color: rgba(255, 255, 255, 0.35);
+      font-size: 12px;
+      user-select: none;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <div class="hint">Кликни, чтобы сменить сид</div>
+
+  <script>
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+
+    const W = 900;
+    const H = 1200;
+    canvas.width = W;
+    canvas.height = H;
+
+    let seed = Date.now() >>> 0;
+    let rngState = seed;
+    let sceneData = null;
+
+    function createRng(initialSeed) {
+      let s = initialSeed >>> 0;
+      return function rnd(min = 0, max = 1) {
+        s = (s * 1664525 + 1013904223) >>> 0;
+        const t = s / 4294967296;
+        return min + t * (max - min);
+      };
+    }
+
+    function lerp(a, b, t) {
+      return a + (b - a) * t;
+    }
+
+    function generatePetalData(rnd, angle, length, maxW, wilt, steps = 32, hairCount = 85) {
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      const nx = -sin;
+      const ny = cos;
+
+      const leftPts = [];
+      const rightPts = [];
+      const samples = [];
+
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const dist = t * length;
+        const bend = wilt
+          ? t * t * 34 * (angle > 0 ? 1 : -1)
+          : Math.sin(t * Math.PI) * rnd(-1.5, 1.5);
+        const w = Math.sin(Math.pow(t, 0.72) * Math.PI) * maxW * (1 - 0.18 * Math.sin(t * 7));
+
+        const bx = cos * dist + nx * bend;
+        const by = sin * dist + ny * bend;
+
+        const lx = bx + nx * w;
+        const ly = by + ny * w;
+        const rx = bx - nx * w;
+        const ry = by - ny * w;
+
+        leftPts.push([lx, ly, t]);
+        rightPts.push([rx, ry, t]);
+
+        if (t > 0.15 && t < 0.95 && i % 2 === 0) {
+          samples.push({ side: 'l', idx: i, t });
+          samples.push({ side: 'r', idx: i, t });
+        }
+      }
+
+      const spots = [];
+      const spotCount = wilt ? 75 : 170;
+      for (let i = 0; i < spotCount; i++) {
+        const u = rnd(0.08, 0.95);
+        const v = rnd(-0.85, 0.85);
+        const dist = u * length;
+        const w = Math.sin(Math.pow(u, 0.72) * Math.PI) * maxW;
+        spots.push({
+          x: cos * dist + nx * (v * w),
+          y: sin * dist + ny * (v * w),
+          r: rnd(1.0, wilt ? 2.2 : 3.2),
+          rx: rnd(0.8, 1.5),
+          alpha: wilt ? rnd(0.25, 0.6) : rnd(0.35, 0.78)
+        });
+      }
+
+      const hairs = [];
+      for (let i = 0; i < hairCount; i++) {
+        const side = i % 2 === 0 ? 'l' : 'r';
+        const pts = side === 'l' ? leftPts : rightPts;
+        const idx = Math.floor(rnd(1, pts.length - 1));
+        const p = pts[idx];
+        const outSign = side === 'l' ? 1 : -1;
+        const baseAngle = angle + outSign * (Math.PI / 2) + rnd(-0.65, 0.65);
+        const hairLen = rnd(10, wilt ? 24 : 38) * (0.4 + 0.6 * Math.sin(p[2] * Math.PI));
+
+        hairs.push({
+          side,
+          idx,
+          t: p[2],
+          angle: baseAngle,
+          curveOffset: rnd(-0.3, 0.3),
+          len: hairLen,
+          width: rnd(0.6, 1.3),
+          alpha: wilt ? rnd(0.12, 0.3) : rnd(0.16, 0.45),
+          phase: rnd(0, Math.PI * 2)
+        });
+      }
+
+      return { angle, length, wilt, leftPts, rightPts, spots, hairs, samples };
+    }
+
+    function generateLilyData(rnd, x, y, L, baseAngle, wilt, phase) {
+      const count = wilt ? 5 : 6;
+      const petals = [];
+      for (let i = 0; i < count; i++) {
+        const a = baseAngle + (i / count) * Math.PI * 2 + rnd(-0.12, 0.12);
+        const len = L * rnd(0.88, 1.12);
+        const mw = L * (wilt ? rnd(0.18, 0.25) : rnd(0.22, 0.31));
+        petals.push(generatePetalData(rnd, a, len, mw, wilt, 32, wilt ? 55 : 90));
+      }
+
+      const stamens = [];
+      if (!wilt) {
+        for (let i = 0; i < 6; i++) {
+          const a = baseAngle + (i / 6) * Math.PI * 2 + rnd(-0.2, 0.2);
+          const len = L * rnd(0.45, 0.62);
+          stamens.push({
+            angle: a,
+            len,
+            bend: rnd(-12, 12),
+            phase: rnd(0, Math.PI * 2)
+          });
+        }
+      }
+
+      return { x, y, L, wilt, phase, petals, stamens };
+    }
+
+    function generateBudData(rnd, x, y, angle, len, phase) {
+      const hairs = [];
+      for (let i = 0; i < 40; i++) {
+        const px = rnd(0.1, 0.92) * len;
+        const side = i % 2 === 0 ? 1 : -1;
+        const py = side * Math.sin((px / len) * Math.PI) * len * 0.22;
+        hairs.push({
+          px,
+          py,
+          side,
+          dx: rnd(-6, 6),
+          len: side * rnd(6, 16),
+          alpha: rnd(0.12, 0.28),
+          phase: rnd(0, Math.PI * 2)
+        });
+      }
+      return { x, y, angle, len, phase, hairs };
+    }
+
+    function generateScene(sceneSeed) {
+      const rnd = createRng(sceneSeed);
+      const rootX = W * 0.52;
+      const rootY = H * 0.98;
+
+      const flowers = [
+        generateLilyData(rnd, W * 0.30, H * 0.25, 205, 0.3, false, 0.0),
+        generateLilyData(rnd, W * 0.69, H * 0.42, 215, -0.4, false, 1.7),
+        generateLilyData(rnd, W * 0.36, H * 0.63, 195, 0.85, false, 3.1)
+      ];
+      const wilt = generateLilyData(rnd, W * 0.78, H * 0.64, 145, Math.PI * 0.5, true, 2.3);
+      const bud = generateBudData(rnd, W * 0.65, H * 0.18, -Math.PI * 0.42, 135, 0.9);
+
+      const leaves = [
+        { x: rootX - 18, y: H * 0.86, angle: -2.15, length: 190, width: 26, phase: 0.4 },
+        { x: rootX + 12, y: H * 0.82, angle: -0.95, length: 175, width: 22, phase: 1.9 },
+        { x: rootX - 45, y: H * 0.68, angle: -2.4, length: 150, width: 18, phase: 2.8 }
+      ];
+
+      // Собираем опорные точки для нитей-шлейфов
+      const anchorPoints = [];
+      for (const f of [...flowers, wilt]) {
+        for (const p of f.petals) {
+          for (const s of p.samples) {
+            const pt = (s.side === 'l' ? p.leftPts : p.rightPts)[s.idx];
+            anchorPoints.push({
+              flower: f,
+              lx: pt[0],
+              ly: pt[1],
+              phase: rnd(0, Math.PI * 2)
+            });
+          }
+        }
+      }
+
+      const threads = [];
+      for (let i = 0; i < 240; i++) {
+        const a = anchorPoints[Math.floor(rnd(0, anchorPoints.length))];
+        const b = anchorPoints[Math.floor(rnd(0, anchorPoints.length))];
+        const ax = a.flower.x + a.lx;
+        const ay = a.flower.y + a.ly;
+        const bx = b.flower.x + b.lx;
+        const by = b.flower.y + b.ly;
+        const dy = Math.abs(ay - by);
+        const dx = Math.abs(ax - bx);
+        if (dy > 65 || dx < 110 || dx > 690) continue;
+
+        const g = Math.floor(rnd(170, 235));
+        threads.push({
+          a,
+          b,
+          color: `rgba(${g}, ${Math.floor(g * 0.95)}, ${Math.floor(g * 0.93)}, ${rnd(0.05, 0.14)})`,
+          width: rnd(0.5, 1.05),
+          phase: rnd(0, Math.PI * 2)
+        });
+      }
+
+      return { rootX, rootY, flowers, wilt, bud, leaves, threads };
+    }
+
+    function getFlowerOffset(flower, t) {
+      const swayX = Math.sin(t * 1.15 + flower.phase) * (flower.wilt ? 6 : 10);
+      const swayY = Math.cos(t * 0.9 + flower.phase) * (flower.wilt ? 5 : 7);
+      const rot = Math.sin(t * 0.75 + flower.phase) * 0.035;
+      return { x: flower.x + swayX, y: flower.y + swayY, rot };
+    }
+
+    function drawStem(x0, y0, x1, y1, cx, cy, width, color) {
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.quadraticCurveTo(cx, cy, x1, y1);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(130, 175, 70, 0.25)';
+      ctx.lineWidth = width * 0.35;
+      ctx.beginPath();
+      ctx.moveTo(x0 - width * 0.15, y0);
+      ctx.quadraticCurveTo(cx - width * 0.15, cy, x1 - width * 0.15, y1);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawLeaf(leaf, t) {
+      const sway = Math.sin(t * 1.0 + leaf.phase) * 0.05;
+      ctx.save();
+      ctx.translate(leaf.x, leaf.y);
+      ctx.rotate(leaf.angle + sway);
+
+      const grad = ctx.createLinearGradient(0, 0, leaf.length, 0);
+      grad.addColorStop(0, '#0f2808');
+      grad.addColorStop(0.5, '#2b5816');
+      grad.addColorStop(1, '#5d8a2a');
+
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(leaf.length * 0.45, -leaf.width, leaf.length, 0);
+      ctx.quadraticCurveTo(leaf.length * 0.45, leaf.width, 0, 0);
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(140, 185, 70, 0.35)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(leaf.length * 0.92, 0);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawPetal(petal, t) {
+      const { leftPts, rightPts, spots, hairs, wilt, angle } = petal;
+      const tip = leftPts[leftPts.length - 1];
+
+      const grad = ctx.createLinearGradient(0, 0, tip[0], tip[1]);
+      if (wilt) {
+        grad.addColorStop(0, '#4f5d24');
+        grad.addColorStop(0.35, '#8e8b3d');
+        grad.addColorStop(0.75, '#6c3442');
+        grad.addColorStop(1, '#3e1a27');
+      } else {
+        grad.addColorStop(0, '#9db43b');
+        grad.addColorStop(0.22, '#c55b42');
+        grad.addColorStop(0.45, '#be1e4f');
+        grad.addColorStop(0.85, '#8e0e38');
+        grad.addColorStop(1, '#4c0720');
+      }
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(leftPts[0][0], leftPts[0][1]);
+      for (let i = 1; i < leftPts.length; i++) ctx.lineTo(leftPts[i][0], leftPts[i][1]);
+      for (let i = rightPts.length - 1; i >= 0; i--) ctx.lineTo(rightPts[i][0], rightPts[i][1]);
+      ctx.closePath();
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      ctx.clip();
+      for (const s of spots) {
+        ctx.fillStyle = wilt
+          ? `rgba(60, 22, 30, ${s.alpha})`
+          : `rgba(55, 5, 22, ${s.alpha})`;
+        ctx.beginPath();
+        ctx.ellipse(s.x, s.y, s.r * s.rx, s.r, angle, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.strokeStyle = wilt ? 'rgba(180, 185, 110, 0.35)' : 'rgba(215, 230, 115, 0.48)';
+      ctx.lineWidth = wilt ? 1.8 : 2.6;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(lerp(0, tip[0], 0.82), lerp(0, tip[1], 0.82));
+      ctx.stroke();
+      ctx.restore();
+
+      // Анимированные ворсинки по краю
+      ctx.save();
+      ctx.lineCap = 'round';
+      for (const h of hairs) {
+        const pts = h.side === 'l' ? leftPts : rightPts;
+        const p = pts[h.idx];
+        const flutter = Math.sin(t * 2.4 + h.phase) * 0.16;
+        const a = h.angle + flutter;
+        const hairLen = h.len * (0.92 + 0.08 * Math.sin(t * 1.8 + h.phase));
+
+        ctx.strokeStyle = wilt
+          ? `rgba(210, 200, 195, ${h.alpha})`
+          : `rgba(250, 232, 244, ${h.alpha})`;
+        ctx.lineWidth = h.width;
+        ctx.beginPath();
+        ctx.moveTo(p[0], p[1]);
+        ctx.quadraticCurveTo(
+          p[0] + Math.cos(a + h.curveOffset) * hairLen * 0.5,
+          p[1] + Math.sin(a + h.curveOffset) * hairLen * 0.5,
+          p[0] + Math.cos(a) * hairLen,
+          p[1] + Math.sin(a) * hairLen
+        );
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    function drawLily(flower, t) {
+      const pos = getFlowerOffset(flower, t);
+      ctx.save();
+      ctx.translate(pos.x, pos.y);
+      ctx.rotate(pos.rot);
+
+      for (const petal of flower.petals) {
+        drawPetal(petal, t);
+      }
+
+      if (!flower.wilt) {
+        for (const st of flower.stamens) {
+          const sway = Math.sin(t * 1.7 + st.phase) * 0.08;
+          const a = st.angle + sway;
+          const ex = Math.cos(a) * st.len;
+          const ey = Math.sin(a) * st.len;
+
+          ctx.strokeStyle = 'rgba(182, 208, 74, 0.9)';
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.quadraticCurveTo(ex * 0.5 + st.bend, ey * 0.5 - st.bend, ex, ey);
+          ctx.stroke();
+
+          ctx.save();
+          ctx.translate(ex, ey);
+          ctx.rotate(a + Math.PI / 2);
+          ctx.fillStyle = '#9b5218';
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 12, 4.5, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      const pulse = 20 + Math.sin(t * 2.2 + flower.phase) * 3;
+      const core = ctx.createRadialGradient(0, 0, 2, 0, 0, pulse);
+      core.addColorStop(0, 'rgba(205, 225, 95, 0.95)');
+      core.addColorStop(1, 'rgba(130, 165, 45, 0)');
+      ctx.fillStyle = core;
+      ctx.beginPath();
+      ctx.arc(0, 0, pulse, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    function drawBud(bud, t) {
+      const sway = Math.sin(t * 1.2 + bud.phase) * 0.06;
+      ctx.save();
+      ctx.translate(bud.x, bud.y);
+      ctx.rotate(bud.angle + sway);
+
+      const grad = ctx.createLinearGradient(0, 0, bud.len, 0);
+      grad.addColorStop(0, '#2e5912');
+      grad.addColorStop(0.55, '#6d8f28');
+      grad.addColorStop(1, '#9eb546');
+
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(bud.len * 0.45, -bud.len * 0.24, bud.len, 0);
+      ctx.quadraticCurveTo(bud.len * 0.45, bud.len * 0.24, 0, 0);
+      ctx.fill();
+
+      for (const h of bud.hairs) {
+        const drift = Math.sin(t * 2.0 + h.phase) * 2.2;
+        ctx.strokeStyle = `rgba(215, 235, 160, ${h.alpha})`;
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.moveTo(h.px, h.py);
+        ctx.lineTo(h.px + h.dx + drift, h.py + h.len);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    function drawThreads(scene, t) {
+      const offsets = new Map();
+      for (const f of [...scene.flowers, scene.wilt]) {
+        offsets.set(f, getFlowerOffset(f, t));
+      }
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (const th of scene.threads) {
+        const oa = offsets.get(th.a.flower);
+        const ob = offsets.get(th.b.flower);
+        const driftA = Math.sin(t * 1.4 + th.a.phase) * 4;
+        const driftB = Math.cos(t * 1.4 + th.b.phase) * 4;
+
+        ctx.strokeStyle = th.color;
+        ctx.lineWidth = th.width;
+        ctx.beginPath();
+        ctx.moveTo(oa.x + th.a.lx + driftA, oa.y + th.a.ly);
+        ctx.lineTo(ob.x + th.b.lx + driftB, ob.y + th.b.ly);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    function renderFrame(nowMs) {
+      const t = nowMs * 0.001;
+      const scene = sceneData;
+
+      ctx.fillStyle = '#020204';
+      ctx.fillRect(0, 0, W, H);
+
+      const fOffsets = scene.flowers.map((f) => getFlowerOffset(f, t));
+      const wOffset = getFlowerOffset(scene.wilt, t);
+
+      // Стебли тянутся за покачивающимися цветами
+      for (let i = 0; i < scene.flowers.length; i++) {
+        const pos = fOffsets[i];
+        drawStem(
+          scene.rootX, scene.rootY,
+          pos.x, pos.y,
+          lerp(scene.rootX, pos.x, 0.35), lerp(scene.rootY, pos.y, 0.65),
+          11, '#17330c'
+        );
+      }
+      drawStem(
+        scene.rootX, scene.rootY,
+        wOffset.x, wOffset.y,
+        scene.rootX + 90, H * 0.78,
+        8, '#1b3610'
+      );
+      drawStem(
+        scene.rootX, scene.rootY,
+        scene.bud.x, scene.bud.y,
+        scene.rootX + 40, H * 0.45,
+        9, '#1b3c10'
+      );
+
+      for (const leaf of scene.leaves) {
+        drawLeaf(leaf, t);
+      }
+
+      drawBud(scene.bud, t);
+      drawLily(scene.wilt, t);
+      for (const flower of scene.flowers) {
+        drawLily(flower, t);
+      }
+
+      drawThreads(scene, t);
+
+      requestAnimationFrame(renderFrame);
+    }
+
+    sceneData = generateScene(seed);
+    requestAnimationFrame(renderFrame);
+
+    canvas.addEventListener('click', () => {
+      seed = (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0;
+      sceneData = generateScene(seed);
+    });
+  </script>
+</body>
+</html>
