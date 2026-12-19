@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Procedural Lilies Animated</title>
+  <title>Procedural Lilies — Visual FX</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -27,18 +27,22 @@
       top: 14px;
       right: 16px;
       display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
       gap: 8px;
       z-index: 10;
+      max-width: calc(100vw - 32px);
     }
     .btn {
-      background: rgba(15, 16, 24, 0.78);
-      color: rgba(255, 255, 255, 0.88);
+      background: rgba(15, 16, 24, 0.8);
+      color: rgba(255, 255, 255, 0.9);
       border: 1px solid rgba(255, 255, 255, 0.2);
       border-radius: 8px;
-      padding: 7px 12px;
+      padding: 7px 11px;
       font-size: 12px;
       cursor: pointer;
       backdrop-filter: blur(6px);
+      white-space: nowrap;
     }
     .btn:active {
       transform: scale(0.97);
@@ -57,43 +61,49 @@
 <body>
   <canvas id="c"></canvas>
   <div class="controls">
-    <button id="toggleAuto" class="btn" type="button">Авто: ВКЛ</button>
-    <button id="nextBtn" class="btn" type="button">Плавный сид</button>
+    <button id="toggleAuto" class="btn" type="button">Авто: ВКЛ (350мс)</button>
+    <button id="nextBtn" class="btn" type="button">След. сид</button>
+    <button id="cycleBtn" class="btn" type="button">Цикл: АВТО</button>
+    <button id="filterBtn" class="btn" type="button">Фильтр: ЦВЕТ</button>
+    <button id="gyroBtn" class="btn" type="button">Гироскоп: ВКЛ</button>
   </div>
-  <div class="hint">Кликни по холсту — плавно сменить сид</div>
+  <div class="hint">Кликни по холсту — сменить сид сразу</div>
 
   <script>
     const canvas = document.getElementById('c');
     const ctx = canvas.getContext('2d');
+
     const toggleAutoBtn = document.getElementById('toggleAuto');
     const nextBtn = document.getElementById('nextBtn');
+    const cycleBtn = document.getElementById('cycleBtn');
+    const filterBtn = document.getElementById('filterBtn');
+    const gyroBtn = document.getElementById('gyroBtn');
 
     const W = 900;
     const H = 1200;
     canvas.width = W;
     canvas.height = H;
 
-    // Буфер для плавного кроссфейда (без двойного пересчёта геометрии)
-    const bufferCanvas = document.createElement('canvas');
-    bufferCanvas.width = W;
-    bufferCanvas.height = H;
-    const bufferCtx = bufferCanvas.getContext('2d');
-
-    const prevCanvas = document.createElement('canvas');
-    prevCanvas.width = W;
-    prevCanvas.height = H;
-    const prevCtx = prevCanvas.getContext('2d');
-
-    const AUTO_INTERVAL_MS = 1400; // Должен быть больше FADE_DURATION_MS
-    const FADE_DURATION_MS = 550;
-
+    const AUTO_INTERVAL_MS = 350;
     let seed = Date.now() >>> 0;
     let sceneData = null;
     let autoEnabled = true;
     let autoSeedTimer = null;
 
-    let fadeStartMs = 0;
-    let isFading = false;
+    // 3. Режим цикла цветения/увядания: 'auto' | 'bloom' | 'wilt'
+    const CYCLE_MODES = ['auto', 'bloom', 'wilt'];
+    let cycleModeIdx = 0;
+
+    // 4. Графический фильтр: 'color' | 'manga' | 'negative'
+    const FILTER_MODES = ['color', 'manga', 'negative'];
+    let filterIdx = 0;
+
+    // 1. Гироскоп / параллакс
+    let gyroEnabled = true;
+    let targetTiltX = 0;
+    let targetTiltY = 0;
+    let tiltX = 0;
+    let tiltY = 0;
 
     function createRng(initialSeed) {
       let s = initialSeed >>> 0;
@@ -108,8 +118,17 @@
       return a + (b - a) * t;
     }
 
-    function easeInOutCubic(x) {
-      return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+    function clamp01(v) {
+      return Math.max(0, Math.min(1, v));
+    }
+
+    function lerpColor(hexA, hexB, t) {
+      const a = parseInt(hexA.slice(1), 16);
+      const b = parseInt(hexB.slice(1), 16);
+      const r = Math.round(lerp((a >> 16) & 255, (b >> 16) & 255, t));
+      const g = Math.round(lerp((a >> 8) & 255, (b >> 8) & 255, t));
+      const bl = Math.round(lerp(a & 255, b & 255, t));
+      return `rgb(${r}, ${g}, ${bl})`;
     }
 
     function generatePetalData(rnd, angle, length, maxW, wilt, steps = 32, hairCount = 85) {
@@ -286,109 +305,126 @@
         });
       }
 
-      return { rootX, rootY, flowers, wilt, bud, leaves, threads };
+      // 2. Пыльца и светящиеся частицы
+      const pollen = [];
+      for (let i = 0; i < 85; i++) {
+        const anchor = anchorPoints[i % anchorPoints.length];
+        pollen.push({
+          anchor,
+          ox: rnd(-45, 45),
+          oy: rnd(-65, 35),
+          r: rnd(1.1, 3.3),
+          speed: rnd(0.4, 1.3),
+          phase: rnd(0, Math.PI * 2),
+          alpha: rnd(0.25, 0.8)
+        });
+      }
+
+      return { rootX, rootY, flowers, wilt, bud, leaves, threads, pollen };
     }
 
-    function getFlowerOffset(flower, t) {
-      const swayX = Math.sin(t * 1.15 + flower.phase) * (flower.wilt ? 6 : 10);
-      const swayY = Math.cos(t * 0.9 + flower.phase) * (flower.wilt ? 5 : 7);
-      const rot = Math.sin(t * 0.75 + flower.phase) * 0.035;
+    function getWiltFactor(t) {
+      const mode = CYCLE_MODES[cycleModeIdx];
+      if (mode === 'bloom') return 0;
+      if (mode === 'wilt') return 1;
+      // Медленный цикл ~24 сек: 0 -> 1 -> 0
+      return 0.5 - 0.5 * Math.cos(t * 0.26);
+    }
+
+    function getFlowerOffset(flower, t, depth = 1) {
+      const swayX = Math.sin(t * 1.15 + flower.phase) * (flower.wilt ? 6 : 10) + tiltX * 26 * depth;
+      const swayY = Math.cos(t * 0.9 + flower.phase) * (flower.wilt ? 5 : 7) + tiltY * 22 * depth;
+      const rot = Math.sin(t * 0.75 + flower.phase) * 0.035 + tiltX * 0.04;
       return { x: flower.x + swayX, y: flower.y + swayY, rot };
     }
 
-    function drawStem(targetCtx, x0, y0, x1, y1, cx, cy, width, color) {
-      targetCtx.save();
-      targetCtx.strokeStyle = color;
-      targetCtx.lineWidth = width;
-      targetCtx.lineCap = 'round';
-      targetCtx.beginPath();
-      targetCtx.moveTo(x0, y0);
-      targetCtx.quadraticCurveTo(cx, cy, x1, y1);
-      targetCtx.stroke();
+    function drawStem(x0, y0, x1, y1, cx, cy, width, color) {
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.quadraticCurveTo(cx, cy, x1, y1);
+      ctx.stroke();
 
-      targetCtx.strokeStyle = 'rgba(130, 175, 70, 0.25)';
-      targetCtx.lineWidth = width * 0.35;
-      targetCtx.beginPath();
-      targetCtx.moveTo(x0 - width * 0.15, y0);
-      targetCtx.quadraticCurveTo(cx - width * 0.15, cy, x1 - width * 0.15, y1);
-      targetCtx.stroke();
-      targetCtx.restore();
+      ctx.strokeStyle = 'rgba(130, 175, 70, 0.25)';
+      ctx.lineWidth = width * 0.35;
+      ctx.beginPath();
+      ctx.moveTo(x0 - width * 0.15, y0);
+      ctx.quadraticCurveTo(cx - width * 0.15, cy, x1 - width * 0.15, y1);
+      ctx.stroke();
+      ctx.restore();
     }
 
-    function drawLeaf(targetCtx, leaf, t) {
-      const sway = Math.sin(t * 1.0 + leaf.phase) * 0.05;
-      targetCtx.save();
-      targetCtx.translate(leaf.x, leaf.y);
-      targetCtx.rotate(leaf.angle + sway);
+    function drawLeaf(leaf, t) {
+      const sway = Math.sin(t * 1.0 + leaf.phase) * 0.05 + tiltX * 0.05;
+      ctx.save();
+      ctx.translate(leaf.x + tiltX * 10, leaf.y + tiltY * 8);
+      ctx.rotate(leaf.angle + sway);
 
-      const grad = targetCtx.createLinearGradient(0, 0, leaf.length, 0);
+      const grad = ctx.createLinearGradient(0, 0, leaf.length, 0);
       grad.addColorStop(0, '#0f2808');
       grad.addColorStop(0.5, '#2b5816');
       grad.addColorStop(1, '#5d8a2a');
 
-      targetCtx.fillStyle = grad;
-      targetCtx.beginPath();
-      targetCtx.moveTo(0, 0);
-      targetCtx.quadraticCurveTo(leaf.length * 0.45, -leaf.width, leaf.length, 0);
-      targetCtx.quadraticCurveTo(leaf.length * 0.45, leaf.width, 0, 0);
-      targetCtx.fill();
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(leaf.length * 0.45, -leaf.width, leaf.length, 0);
+      ctx.quadraticCurveTo(leaf.length * 0.45, leaf.width, 0, 0);
+      ctx.fill();
 
-      targetCtx.strokeStyle = 'rgba(140, 185, 70, 0.35)';
-      targetCtx.lineWidth = 1.5;
-      targetCtx.beginPath();
-      targetCtx.moveTo(0, 0);
-      targetCtx.lineTo(leaf.length * 0.92, 0);
-      targetCtx.stroke();
-      targetCtx.restore();
+      ctx.strokeStyle = 'rgba(140, 185, 70, 0.35)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(leaf.length * 0.92, 0);
+      ctx.stroke();
+      ctx.restore();
     }
 
-    function drawPetal(targetCtx, petal, t) {
-      const { leftPts, rightPts, spots, hairs, wilt, angle } = petal;
+    function drawPetal(petal, t, wiltFactor) {
+      const { leftPts, rightPts, spots, hairs, angle } = petal;
       const tip = leftPts[leftPts.length - 1];
+      const wf = clamp01(petal.wilt ? Math.max(0.65, wiltFactor) : wiltFactor);
 
-      const grad = targetCtx.createLinearGradient(0, 0, tip[0], tip[1]);
-      if (wilt) {
-        grad.addColorStop(0, '#4f5d24');
-        grad.addColorStop(0.35, '#8e8b3d');
-        grad.addColorStop(0.75, '#6c3442');
-        grad.addColorStop(1, '#3e1a27');
-      } else {
-        grad.addColorStop(0, '#9db43b');
-        grad.addColorStop(0.22, '#c55b42');
-        grad.addColorStop(0.45, '#be1e4f');
-        grad.addColorStop(0.85, '#8e0e38');
-        grad.addColorStop(1, '#4c0720');
-      }
+      const grad = ctx.createLinearGradient(0, 0, tip[0], tip[1]);
+      grad.addColorStop(0, lerpColor('#9db43b', '#4f5d24', wf));
+      grad.addColorStop(0.22, lerpColor('#c55b42', '#8e8b3d', wf));
+      grad.addColorStop(0.45, lerpColor('#be1e4f', '#6c3442', wf));
+      grad.addColorStop(0.85, lerpColor('#8e0e38', '#4d2231', wf));
+      grad.addColorStop(1, lerpColor('#4c0720', '#3e1a27', wf));
 
-      targetCtx.save();
-      targetCtx.beginPath();
-      targetCtx.moveTo(leftPts[0][0], leftPts[0][1]);
-      for (let i = 1; i < leftPts.length; i++) targetCtx.lineTo(leftPts[i][0], leftPts[i][1]);
-      for (let i = rightPts.length - 1; i >= 0; i--) targetCtx.lineTo(rightPts[i][0], rightPts[i][1]);
-      targetCtx.closePath();
-      targetCtx.fillStyle = grad;
-      targetCtx.fill();
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(leftPts[0][0], leftPts[0][1]);
+      for (let i = 1; i < leftPts.length; i++) ctx.lineTo(leftPts[i][0], leftPts[i][1]);
+      for (let i = rightPts.length - 1; i >= 0; i--) ctx.lineTo(rightPts[i][0], rightPts[i][1]);
+      ctx.closePath();
+      ctx.fillStyle = grad;
+      ctx.fill();
 
-      targetCtx.clip();
+      ctx.clip();
       for (const s of spots) {
-        targetCtx.fillStyle = wilt
+        ctx.fillStyle = wf > 0.5
           ? `rgba(60, 22, 30, ${s.alpha})`
           : `rgba(55, 5, 22, ${s.alpha})`;
-        targetCtx.beginPath();
-        targetCtx.ellipse(s.x, s.y, s.r * s.rx, s.r, angle, 0, Math.PI * 2);
-        targetCtx.fill();
+        ctx.beginPath();
+        ctx.ellipse(s.x, s.y, s.r * s.rx, s.r, angle, 0, Math.PI * 2);
+        ctx.fill();
       }
 
-      targetCtx.strokeStyle = wilt ? 'rgba(180, 185, 110, 0.35)' : 'rgba(215, 230, 115, 0.48)';
-      targetCtx.lineWidth = wilt ? 1.8 : 2.6;
-      targetCtx.beginPath();
-      targetCtx.moveTo(0, 0);
-      targetCtx.lineTo(lerp(0, tip[0], 0.82), lerp(0, tip[1], 0.82));
-      targetCtx.stroke();
-      targetCtx.restore();
+      ctx.strokeStyle = `rgba(215, 230, 115, ${lerp(0.48, 0.25, wf)})`;
+      ctx.lineWidth = lerp(2.6, 1.6, wf);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(lerp(0, tip[0], 0.82), lerp(0, tip[1], 0.82));
+      ctx.stroke();
+      ctx.restore();
 
-      targetCtx.save();
-      targetCtx.lineCap = 'round';
+      ctx.save();
+      ctx.lineCap = 'round';
       for (const h of hairs) {
         const pts = h.side === 'l' ? leftPts : rightPts;
         const p = pts[h.idx];
@@ -396,31 +432,39 @@
         const a = h.angle + flutter;
         const hairLen = h.len * (0.92 + 0.08 * Math.sin(t * 1.8 + h.phase));
 
-        targetCtx.strokeStyle = wilt
-          ? `rgba(210, 200, 195, ${h.alpha})`
-          : `rgba(250, 232, 244, ${h.alpha})`;
-        targetCtx.lineWidth = h.width;
-        targetCtx.beginPath();
-        targetCtx.moveTo(p[0], p[1]);
-        targetCtx.quadraticCurveTo(
+        ctx.strokeStyle = `rgba(250, 232, 244, ${h.alpha * lerp(1, 0.72, wf)})`;
+        ctx.lineWidth = h.width;
+        ctx.beginPath();
+        ctx.moveTo(p[0], p[1]);
+        ctx.quadraticCurveTo(
           p[0] + Math.cos(a + h.curveOffset) * hairLen * 0.5,
           p[1] + Math.sin(a + h.curveOffset) * hairLen * 0.5,
           p[0] + Math.cos(a) * hairLen,
           p[1] + Math.sin(a) * hairLen
         );
-        targetCtx.stroke();
+        ctx.stroke();
       }
-      targetCtx.restore();
+      ctx.restore();
     }
 
-    function drawLily(targetCtx, flower, t) {
-      const pos = getFlowerOffset(flower, t);
-      targetCtx.save();
-      targetCtx.translate(pos.x, pos.y);
-      targetCtx.rotate(pos.rot);
+    function drawLily(flower, t, wiltFactor) {
+      const pos = getFlowerOffset(flower, t, flower.wilt ? 0.75 : 1.15);
+      ctx.save();
+      ctx.translate(pos.x, pos.y);
+      ctx.rotate(pos.rot);
+
+      // Мягкое свечение вокруг цветка
+      const glowRadius = flower.L * (0.78 + 0.05 * Math.sin(t * 1.9 + flower.phase));
+      const glow = ctx.createRadialGradient(0, 0, 12, 0, 0, glowRadius);
+      glow.addColorStop(0, `rgba(235, 110, 155, ${lerp(0.18, 0.06, wiltFactor)})`);
+      glow.addColorStop(1, 'rgba(235, 110, 155, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, glowRadius, 0, Math.PI * 2);
+      ctx.fill();
 
       for (const petal of flower.petals) {
-        drawPetal(targetCtx, petal, t);
+        drawPetal(petal, t, wiltFactor);
       }
 
       if (!flower.wilt) {
@@ -430,176 +474,217 @@
           const ex = Math.cos(a) * st.len;
           const ey = Math.sin(a) * st.len;
 
-          targetCtx.strokeStyle = 'rgba(182, 208, 74, 0.9)';
-          targetCtx.lineWidth = 2.4;
-          targetCtx.beginPath();
-          targetCtx.moveTo(0, 0);
-          targetCtx.quadraticCurveTo(ex * 0.5 + st.bend, ey * 0.5 - st.bend, ex, ey);
-          targetCtx.stroke();
+          ctx.strokeStyle = `rgba(182, 208, 74, ${lerp(0.92, 0.45, wiltFactor)})`;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.quadraticCurveTo(ex * 0.5 + st.bend, ey * 0.5 - st.bend, ex, ey);
+          ctx.stroke();
 
-          targetCtx.save();
-          targetCtx.translate(ex, ey);
-          targetCtx.rotate(a + Math.PI / 2);
-          targetCtx.fillStyle = '#9b5218';
-          targetCtx.beginPath();
-          targetCtx.ellipse(0, 0, 12, 4.5, 0, 0, Math.PI * 2);
-          targetCtx.fill();
-          targetCtx.restore();
+          ctx.save();
+          ctx.translate(ex, ey);
+          ctx.rotate(a + Math.PI / 2);
+          ctx.fillStyle = '#9b5218';
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 12, 4.5, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
         }
       }
 
       const pulse = 20 + Math.sin(t * 2.2 + flower.phase) * 3;
-      const core = targetCtx.createRadialGradient(0, 0, 2, 0, 0, pulse);
-      core.addColorStop(0, 'rgba(205, 225, 95, 0.95)');
+      const core = ctx.createRadialGradient(0, 0, 2, 0, 0, pulse);
+      core.addColorStop(0, `rgba(205, 225, 95, ${lerp(0.95, 0.4, wiltFactor)})`);
       core.addColorStop(1, 'rgba(130, 165, 45, 0)');
-      targetCtx.fillStyle = core;
-      targetCtx.beginPath();
-      targetCtx.arc(0, 0, pulse, 0, Math.PI * 2);
-      targetCtx.fill();
+      ctx.fillStyle = core;
+      ctx.beginPath();
+      ctx.arc(0, 0, pulse, 0, Math.PI * 2);
+      ctx.fill();
 
-      targetCtx.restore();
+      ctx.restore();
     }
 
-    function drawBud(targetCtx, bud, t) {
-      const sway = Math.sin(t * 1.2 + bud.phase) * 0.06;
-      targetCtx.save();
-      targetCtx.translate(bud.x, bud.y);
-      targetCtx.rotate(bud.angle + sway);
+    function drawBud(bud, t) {
+      const sway = Math.sin(t * 1.2 + bud.phase) * 0.06 + tiltX * 0.03;
+      ctx.save();
+      ctx.translate(bud.x + tiltX * 16, bud.y + tiltY * 14);
+      ctx.rotate(bud.angle + sway);
 
-      const grad = targetCtx.createLinearGradient(0, 0, bud.len, 0);
+      const grad = ctx.createLinearGradient(0, 0, bud.len, 0);
       grad.addColorStop(0, '#2e5912');
       grad.addColorStop(0.55, '#6d8f28');
       grad.addColorStop(1, '#9eb546');
 
-      targetCtx.fillStyle = grad;
-      targetCtx.beginPath();
-      targetCtx.moveTo(0, 0);
-      targetCtx.quadraticCurveTo(bud.len * 0.45, -bud.len * 0.24, bud.len, 0);
-      targetCtx.quadraticCurveTo(bud.len * 0.45, bud.len * 0.24, 0, 0);
-      targetCtx.fill();
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(bud.len * 0.45, -bud.len * 0.24, bud.len, 0);
+      ctx.quadraticCurveTo(bud.len * 0.45, bud.len * 0.24, 0, 0);
+      ctx.fill();
 
       for (const h of bud.hairs) {
         const drift = Math.sin(t * 2.0 + h.phase) * 2.2;
-        targetCtx.strokeStyle = `rgba(215, 235, 160, ${h.alpha})`;
-        targetCtx.lineWidth = 0.8;
-        targetCtx.beginPath();
-        targetCtx.moveTo(h.px, h.py);
-        targetCtx.lineTo(h.px + h.dx + drift, h.py + h.len);
-        targetCtx.stroke();
+        ctx.strokeStyle = `rgba(215, 235, 160, ${h.alpha})`;
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.moveTo(h.px, h.py);
+        ctx.lineTo(h.px + h.dx + drift, h.py + h.len);
+        ctx.stroke();
       }
-      targetCtx.restore();
+      ctx.restore();
     }
 
-    function drawThreads(targetCtx, scene, t) {
+    function drawThreads(scene, t) {
       const offsets = new Map();
       for (const f of [...scene.flowers, scene.wilt]) {
-        offsets.set(f, getFlowerOffset(f, t));
+        offsets.set(f, getFlowerOffset(f, t, f.wilt ? 0.75 : 1.15));
       }
 
-      targetCtx.save();
-      targetCtx.globalCompositeOperation = 'lighter';
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
       for (const th of scene.threads) {
         const oa = offsets.get(th.a.flower);
         const ob = offsets.get(th.b.flower);
         const driftA = Math.sin(t * 1.4 + th.a.phase) * 4;
         const driftB = Math.cos(t * 1.4 + th.b.phase) * 4;
 
-        targetCtx.strokeStyle = th.color;
-        targetCtx.lineWidth = th.width;
-        targetCtx.beginPath();
-        targetCtx.moveTo(oa.x + th.a.lx + driftA, oa.y + th.a.ly);
-        targetCtx.lineTo(ob.x + th.b.lx + driftB, ob.y + th.b.ly);
-        targetCtx.stroke();
+        ctx.strokeStyle = th.color;
+        ctx.lineWidth = th.width;
+        ctx.beginPath();
+        ctx.moveTo(oa.x + th.a.lx + driftA, oa.y + th.a.ly);
+        ctx.lineTo(ob.x + th.b.lx + driftB, ob.y + th.b.ly);
+        ctx.stroke();
       }
-      targetCtx.restore();
+      ctx.restore();
     }
 
-    function renderSceneTo(targetCtx, scene, t) {
-      targetCtx.fillStyle = '#020204';
-      targetCtx.fillRect(0, 0, W, H);
+    function drawPollen(scene, t) {
+      const offsets = new Map();
+      for (const f of [...scene.flowers, scene.wilt]) {
+        offsets.set(f, getFlowerOffset(f, t, f.wilt ? 0.75 : 1.15));
+      }
 
-      const fOffsets = scene.flowers.map((f) => getFlowerOffset(f, t));
-      const wOffset = getFlowerOffset(scene.wilt, t);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (const p of scene.pollen) {
+        const o = offsets.get(p.anchor.flower);
+        const lift = ((t * 18 * p.speed + p.phase * 30) % 140) - 70;
+        const px = o.x + p.anchor.lx + p.ox + Math.sin(t * p.speed + p.phase) * 14;
+        const py = o.y + p.anchor.ly + p.oy - lift;
+        const pulse = 0.65 + 0.35 * Math.sin(t * 3.1 + p.phase);
+
+        const g = ctx.createRadialGradient(px, py, 0, px, py, p.r * 3.2);
+        g.addColorStop(0, `rgba(255, 238, 175, ${p.alpha * pulse})`);
+        g.addColorStop(1, 'rgba(255, 238, 175, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(px, py, p.r * 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    function applyCanvasFilter() {
+      const mode = FILTER_MODES[filterIdx];
+      if (mode === 'color') return;
+
+      if (mode === 'manga') {
+        // Контрастный ч/б манга-штрих прямо по кадру
+        ctx.save();
+        ctx.globalCompositeOperation = 'saturation';
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, W, H);
+        ctx.restore();
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'hard-light';
+        ctx.fillStyle = 'rgba(235, 235, 235, 0.35)';
+        ctx.fillRect(0, 0, W, H);
+        ctx.restore();
+
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+        ctx.lineWidth = 1;
+        for (let y = 0; y < H; y += 6) {
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(W, y);
+          ctx.stroke();
+        }
+        ctx.restore();
+      } else if (mode === 'negative') {
+        ctx.save();
+        ctx.globalCompositeOperation = 'difference';
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, W, H);
+        ctx.restore();
+      }
+    }
+
+    function renderFrame(nowMs) {
+      const t = nowMs * 0.001;
+      const scene = sceneData;
+      const wiltFactor = getWiltFactor(t);
+
+      tiltX = lerp(tiltX, targetTiltX, 0.08);
+      tiltY = lerp(tiltY, targetTiltY, 0.08);
+
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = '#020204';
+      ctx.fillRect(0, 0, W, H);
+
+      const fOffsets = scene.flowers.map((f) => getFlowerOffset(f, t, 1.15));
+      const wOffset = getFlowerOffset(scene.wilt, t, 0.75);
 
       for (let i = 0; i < scene.flowers.length; i++) {
         const pos = fOffsets[i];
         drawStem(
-          targetCtx,
-          scene.rootX, scene.rootY,
+          scene.rootX + tiltX * 6, scene.rootY,
           pos.x, pos.y,
           lerp(scene.rootX, pos.x, 0.35), lerp(scene.rootY, pos.y, 0.65),
           11, '#17330c'
         );
       }
       drawStem(
-        targetCtx,
-        scene.rootX, scene.rootY,
+        scene.rootX + tiltX * 6, scene.rootY,
         wOffset.x, wOffset.y,
         scene.rootX + 90, H * 0.78,
         8, '#1b3610'
       );
       drawStem(
-        targetCtx,
-        scene.rootX, scene.rootY,
-        scene.bud.x, scene.bud.y,
+        scene.rootX + tiltX * 6, scene.rootY,
+        scene.bud.x + tiltX * 16, scene.bud.y + tiltY * 14,
         scene.rootX + 40, H * 0.45,
         9, '#1b3c10'
       );
 
       for (const leaf of scene.leaves) {
-        drawLeaf(targetCtx, leaf, t);
+        drawLeaf(leaf, t);
       }
 
-      drawBud(targetCtx, scene.bud, t);
-      drawLily(targetCtx, scene.wilt, t);
+      drawBud(scene.bud, t);
+      drawLily(scene.wilt, t, wiltFactor);
       for (const flower of scene.flowers) {
-        drawLily(targetCtx, flower, t);
+        drawLily(flower, t, wiltFactor);
       }
 
-      drawThreads(targetCtx, scene, t);
-    }
-
-    function renderFrame(nowMs) {
-      const t = nowMs * 0.001;
-
-      renderSceneTo(bufferCtx, sceneData, t);
-
-      ctx.fillStyle = '#020204';
-      ctx.fillRect(0, 0, W, H);
-
-      if (isFading) {
-        const raw = (nowMs - fadeStartMs) / FADE_DURATION_MS;
-        if (raw >= 1) {
-          isFading = false;
-          ctx.drawImage(bufferCanvas, 0, 0);
-        } else {
-          const alpha = easeInOutCubic(raw);
-          ctx.globalAlpha = 1 - alpha;
-          ctx.drawImage(prevCanvas, 0, 0);
-          ctx.globalAlpha = alpha;
-          ctx.drawImage(bufferCanvas, 0, 0);
-          ctx.globalAlpha = 1;
-        }
-      } else {
-        ctx.drawImage(bufferCanvas, 0, 0);
-      }
+      drawThreads(scene, t);
+      drawPollen(scene, t);
+      applyCanvasFilter();
 
       requestAnimationFrame(renderFrame);
     }
 
-    function nextSeedSmooth() {
-      prevCtx.drawImage(bufferCanvas, 0, 0);
+    function nextSeed() {
       seed = (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0;
       sceneData = generateScene(seed);
-      fadeStartMs = performance.now();
-      isFading = true;
     }
 
     function startAutoSeed() {
       stopAutoSeed();
-      autoSeedTimer = setInterval(nextSeedSmooth, AUTO_INTERVAL_MS);
+      autoSeedTimer = setInterval(nextSeed, AUTO_INTERVAL_MS);
       autoEnabled = true;
-      toggleAutoBtn.textContent = 'Авто: ВКЛ';
+      toggleAutoBtn.textContent = `Авто: ВКЛ (${AUTO_INTERVAL_MS}мс)`;
     }
 
     function stopAutoSeed() {
@@ -611,24 +696,91 @@
       toggleAutoBtn.textContent = 'Авто: ВЫКЛ';
     }
 
+    function updateLabels() {
+      const cMode = CYCLE_MODES[cycleModeIdx];
+      cycleBtn.textContent =
+        cMode === 'auto' ? 'Цикл: АВТО' : cMode === 'bloom' ? 'Цикл: ЦВЕТ' : 'Цикл: УВЯДАНИЕ';
+
+      const fMode = FILTER_MODES[filterIdx];
+      filterBtn.textContent =
+        fMode === 'color' ? 'Фильтр: ЦВЕТ' : fMode === 'manga' ? 'Фильтр: МАНГА' : 'Фильтр: НЕГАТИВ';
+
+      gyroBtn.textContent = gyroEnabled ? 'Гироскоп: ВКЛ' : 'Гироскоп: ВЫКЛ';
+    }
+
+    function handleOrientation(e) {
+      if (!gyroEnabled) return;
+      const gamma = e.gamma ?? 0; // лево/право (-90..90)
+      const beta = e.beta ?? 45;  // наклон вперёд/назад
+      targetTiltX = Math.max(-1, Math.min(1, gamma / 35));
+      targetTiltY = Math.max(-1, Math.min(1, (beta - 45) / 35));
+    }
+
+    async function enableGyro() {
+      if (
+        typeof DeviceOrientationEvent !== 'undefined' &&
+        typeof DeviceOrientationEvent.requestPermission === 'function'
+      ) {
+        try {
+          const res = await DeviceOrientationEvent.requestPermission();
+          gyroEnabled = res === 'granted';
+        } catch {
+          gyroEnabled = false;
+        }
+      } else {
+        gyroEnabled = !gyroEnabled;
+      }
+      if (gyroEnabled) {
+        window.addEventListener('deviceorientation', handleOrientation, { passive: true });
+      } else {
+        targetTiltX = 0;
+        targetTiltY = 0;
+      }
+      updateLabels();
+    }
+
+    // Fallback-параллакс по курсору на ПК
+    window.addEventListener('mousemove', (e) => {
+      if (!gyroEnabled) return;
+      targetTiltX = (e.clientX / window.innerWidth - 0.5) * 1.4;
+      targetTiltY = (e.clientY / window.innerHeight - 0.5) * 1.4;
+    });
+
+    if (
+      typeof DeviceOrientationEvent !== 'undefined' &&
+      typeof DeviceOrientationEvent.requestPermission !== 'function'
+    ) {
+      window.addEventListener('deviceorientation', handleOrientation, { passive: true });
+    }
+
     sceneData = generateScene(seed);
-    renderSceneTo(bufferCtx, sceneData, 0);
-    prevCtx.drawImage(bufferCanvas, 0, 0);
+    updateLabels();
     requestAnimationFrame(renderFrame);
     startAutoSeed();
 
-    canvas.addEventListener('click', nextSeedSmooth);
+    canvas.addEventListener('click', nextSeed);
     nextBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      nextSeedSmooth();
+      nextSeed();
     });
     toggleAutoBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (autoEnabled) {
-        stopAutoSeed();
-      } else {
-        startAutoSeed();
-      }
+      if (autoEnabled) stopAutoSeed();
+      else startAutoSeed();
+    });
+    cycleBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      cycleModeIdx = (cycleModeIdx + 1) % CYCLE_MODES.length;
+      updateLabels();
+    });
+    filterBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      filterIdx = (filterIdx + 1) % FILTER_MODES.length;
+      updateLabels();
+    });
+    gyroBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      enableGyro();
     });
   </script>
 </body>
