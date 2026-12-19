@@ -61,19 +61,17 @@
 <body>
   <canvas id="c"></canvas>
   <div class="controls">
-    <button id="toggleAuto" class="btn" type="button">Авто: ВКЛ (350мс)</button>
     <button id="nextBtn" class="btn" type="button">След. сид</button>
     <button id="cycleBtn" class="btn" type="button">Цикл: АВТО</button>
     <button id="filterBtn" class="btn" type="button">Фильтр: ЦВЕТ</button>
     <button id="gyroBtn" class="btn" type="button">Гироскоп: ВКЛ</button>
   </div>
-  <div class="hint">Кликни по холсту — сменить сид сразу</div>
+  <div class="hint">Кликни по холсту — сменить сид</div>
 
   <script>
     const canvas = document.getElementById('c');
     const ctx = canvas.getContext('2d');
 
-    const toggleAutoBtn = document.getElementById('toggleAuto');
     const nextBtn = document.getElementById('nextBtn');
     const cycleBtn = document.getElementById('cycleBtn');
     const filterBtn = document.getElementById('filterBtn');
@@ -84,21 +82,18 @@
     canvas.width = W;
     canvas.height = H;
 
-    const AUTO_INTERVAL_MS = 350;
     let seed = Date.now() >>> 0;
     let sceneData = null;
-    let autoEnabled = true;
-    let autoSeedTimer = null;
 
-    // 3. Режим цикла цветения/увядания: 'auto' | 'bloom' | 'wilt'
+    // Режим цикла цветения/увядания: 'auto' | 'bloom' | 'wilt'
     const CYCLE_MODES = ['auto', 'bloom', 'wilt'];
     let cycleModeIdx = 0;
 
-    // 4. Графический фильтр: 'color' | 'manga' | 'negative'
+    // Графический фильтр: 'color' | 'manga' | 'negative'
     const FILTER_MODES = ['color', 'manga', 'negative'];
     let filterIdx = 0;
 
-    // 1. Гироскоп / параллакс
+    // Гироскоп / параллакс
     let gyroEnabled = true;
     let targetTiltX = 0;
     let targetTiltY = 0;
@@ -305,7 +300,6 @@
         });
       }
 
-      // 2. Пыльца и светящиеся частицы
       const pollen = [];
       for (let i = 0; i < 85; i++) {
         const anchor = anchorPoints[i % anchorPoints.length];
@@ -327,7 +321,6 @@
       const mode = CYCLE_MODES[cycleModeIdx];
       if (mode === 'bloom') return 0;
       if (mode === 'wilt') return 1;
-      // Медленный цикл ~24 сек: 0 -> 1 -> 0
       return 0.5 - 0.5 * Math.cos(t * 0.26);
     }
 
@@ -453,7 +446,6 @@
       ctx.translate(pos.x, pos.y);
       ctx.rotate(pos.rot);
 
-      // Мягкое свечение вокруг цветка
       const glowRadius = flower.L * (0.78 + 0.05 * Math.sin(t * 1.9 + flower.phase));
       const glow = ctx.createRadialGradient(0, 0, 12, 0, 0, glowRadius);
       glow.addColorStop(0, `rgba(235, 110, 155, ${lerp(0.18, 0.06, wiltFactor)})`);
@@ -589,7 +581,6 @@
       if (mode === 'color') return;
 
       if (mode === 'manga') {
-        // Контрастный ч/б манга-штрих прямо по кадру
         ctx.save();
         ctx.globalCompositeOperation = 'saturation';
         ctx.fillStyle = '#ffffff';
@@ -680,22 +671,6 @@
       sceneData = generateScene(seed);
     }
 
-    function startAutoSeed() {
-      stopAutoSeed();
-      autoSeedTimer = setInterval(nextSeed, AUTO_INTERVAL_MS);
-      autoEnabled = true;
-      toggleAutoBtn.textContent = `Авто: ВКЛ (${AUTO_INTERVAL_MS}мс)`;
-    }
-
-    function stopAutoSeed() {
-      if (autoSeedTimer !== null) {
-        clearInterval(autoSeedTimer);
-        autoSeedTimer = null;
-      }
-      autoEnabled = false;
-      toggleAutoBtn.textContent = 'Авто: ВЫКЛ';
-    }
-
     function updateLabels() {
       const cMode = CYCLE_MODES[cycleModeIdx];
       cycleBtn.textContent =
@@ -710,8 +685,8 @@
 
     function handleOrientation(e) {
       if (!gyroEnabled) return;
-      const gamma = e.gamma ?? 0; // лево/право (-90..90)
-      const beta = e.beta ?? 45;  // наклон вперёд/назад
+      const gamma = e.gamma ?? 0;
+      const beta = e.beta ?? 45;
       targetTiltX = Math.max(-1, Math.min(1, gamma / 35));
       targetTiltY = Math.max(-1, Math.min(1, (beta - 45) / 35));
     }
@@ -739,7 +714,6 @@
       updateLabels();
     }
 
-    // Fallback-параллакс по курсору на ПК
     window.addEventListener('mousemove', (e) => {
       if (!gyroEnabled) return;
       targetTiltX = (e.clientX / window.innerWidth - 0.5) * 1.4;
@@ -756,17 +730,11 @@
     sceneData = generateScene(seed);
     updateLabels();
     requestAnimationFrame(renderFrame);
-    startAutoSeed();
 
     canvas.addEventListener('click', nextSeed);
     nextBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       nextSeed();
-    });
-    toggleAutoBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (autoEnabled) stopAutoSeed();
-      else startAutoSeed();
     });
     cycleBtn.addEventListener('click', (e) => {
       e.stopPropagation();
